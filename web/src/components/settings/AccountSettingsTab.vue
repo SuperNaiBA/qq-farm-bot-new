@@ -30,6 +30,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   add: []
+  quickCode: []
   clearStopped: []
   refreshWxCodes: []
   select: [account: any]
@@ -156,6 +157,18 @@ function accountAvatar(acc: any) {
           <span class="hidden sm:inline">一键清理</span>
           <span class="sm:hidden">清理</span>
           ({{ stoppedAccountsCount }})
+        </BaseButton>
+        <BaseButton
+          v-if="userIsAdmin"
+          variant="secondary"
+          size="sm"
+          :disabled="accountsLoading"
+          title="一键取一个 QQ Code 并直接带进添加账号弹窗"
+          @click="emit('quickCode')"
+        >
+          <div class="i-carbon-qr-code mr-2" />
+          <span class="hidden sm:inline">快速取码</span>
+          <span class="sm:hidden">取码</span>
         </BaseButton>
         <BaseButton
           variant="primary"

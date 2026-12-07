@@ -32,6 +32,7 @@ const { createScheduler } = require("../services/scheduler");
 const adminScheduler = createScheduler("admin");
 const { registerAdminActivityRoutes } = require("./admin-activity-routes");
 const { registerAdminYYBRoutes } = require("./admin-yyb-routes");
+const { registerAdminMengkaRoutes } = require("./admin-mengka-routes");
 const {
   registerAdminAccountRuntimeRoutes,
 } = require("./admin-account-runtime-routes");
@@ -804,6 +805,7 @@ function startAdminServer(dataProvider) {
   registerMobileLoginCompatRoutes({ app, requireAdminToken });
   registerAdminProxyRoutes({ app, logger: adminLogger });
   registerAdminYYBRoutes({ app, store });
+  registerAdminMengkaRoutes({ app, store });
 
   // ==================== 活动插件宿主 ====================
   // 顺序敏感：插件路由必须先于 SPA fallback 注册（ctx.route 会自动插到 '*' 之前，

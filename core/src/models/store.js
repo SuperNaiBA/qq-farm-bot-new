@@ -2528,6 +2528,8 @@ function setAntiResaleConfig(config) {
 
 // ==================== 模块导出 ====================
 
+const mengkaConfig = require('./mengka-config');
+
 module.exports = {
     getConfigSnapshot,
     getSweetPotatoAutomation,
@@ -2539,6 +2541,9 @@ module.exports = {
     getNoPlantSeeds,
     setAutomation,
     getAutoCodeRefresh,
+    getMengkaConfig: mengkaConfig.getMengkaConfig,
+    setMengkaConfig: mengkaConfig.setMengkaConfig,
+    isMengkaEnabled: mengkaConfig.isMengkaEnabled,
     setAutoCodeRefresh,
     getCapitalMode,
     setCapitalMode,

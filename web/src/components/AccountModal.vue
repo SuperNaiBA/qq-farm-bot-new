@@ -5,6 +5,7 @@ import { computed, reactive, ref, useId, watch } from 'vue'
 import api from '@/api'
 import { DEFAULT_YYB_PARAMS, getCodeFromYYB } from '@/api/yyb'
 import HarLoginPanel from '@/components/HarLoginPanel.vue'
+import MengkaConfigModal from '@/components/MengkaConfigModal.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
@@ -16,9 +17,21 @@ import { parseManualLoginInput } from '@/utils/gateway-url'
 const props = defineProps<{
   show: boolean
   editData?: any
+  initialCode?: string
 }>()
 
 const emit = defineEmits(['close', 'saved'])
+
+const showMengkaConfig = ref(false)
+const isAdmin = computed(() => {
+  try {
+    return !!JSON.parse(localStorage.getItem('user') || '{}')?.role
+      || !!localStorage.getItem('admin_token')
+  }
+  catch {
+    return false
+  }
+})
 
 const CODE_QUERY_RE = /[?&]code=([^&]+)/i
 const QR_AUTO_REFRESH_MS = 110_000
@@ -748,6 +761,8 @@ watch(() => props.show, (newVal) => {
       form.platform = 'qq'
       wxAccountName.value = ''
       qqAccountName.value = ''
+      // 快速取码：弹窗打开时把外部取到的 Code 直接填入
+      if (props.initialCode) form.code = String(props.initialCode)
     }
   }
   else {
@@ -812,6 +827,15 @@ useModalFocus(() => props.show, modalSurface, close)
         <div class="max-h-[calc(90vh-80px)] overflow-y-auto p-4">
           <div v-if="errorMessage" class="mb-4 rounded p-3 text-sm" :style="{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }">
             {{ errorMessage }}
+          </div>
+
+          <!-- 取码来源配置：萌卡直连 / 外部应用宝（仅管理员可见） -->
+          <div v-if="isAdmin" class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border p-3" :style="{ borderColor: 'color-mix(in srgb, var(--theme-primary) 25%, transparent)', background: 'color-mix(in srgb, var(--theme-primary) 6%, transparent)' }">
+            <span class="text-xs font-medium" :style="{ color: 'var(--theme-text)' }">取码来源</span>
+            <BaseButton variant="ghost" size="sm" @click="showMengkaConfig = true">
+              <span class="i-carbon-qr-code mr-1" />
+              萌卡配置
+            </BaseButton>
           </div>
 
           <div class="mb-4 flex flex-wrap border-b" :style="{ borderColor: 'color-mix(in srgb, var(--theme-text) 10%, transparent)' }">
@@ -1376,5 +1400,7 @@ useModalFocus(() => props.show, modalSurface, close)
         </div>
       </div>
     </div>
+
+    <MengkaConfigModal :show="showMengkaConfig" @close="showMengkaConfig = false" />
   </Teleport>
 </template>

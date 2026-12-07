@@ -2,6 +2,7 @@ import { useIntervalFn } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import api from '@/api'
 import { useAccountStore } from '@/stores/account'
 import { useUserStore } from '@/stores/user'
 
@@ -14,6 +15,7 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
   const { accounts, loading: accountsLoading, currentAccountId } = storeToRefs(accountStore)
 
   const showModal = ref(false)
+  const pendingQuickCode = ref('')
   const showDeleteConfirm = ref(false)
   const deleteLoading = ref(false)
   const editingAccount = ref<any>(null)
@@ -88,6 +90,33 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
   function openSettings(account: any) {
     accountStore.selectAccount(account.id)
     router.push('/settings')
+  }
+
+  /** 快速取码：一键取 QQ Code，取到直接打开添加账号弹窗并预填 */
+  async function quickFetchCode() {
+    const qqAccount = accounts.value.find((a: any) => String(a.platform) === 'qq')
+    const uin = String(qqAccount?.uin || qqAccount?.qq || '').trim()
+    if (!uin) {
+      showAlert('暂无可取码的 QQ 账号：请先添加一个 QQ 账号卡片', 'danger')
+      return
+    }
+    try {
+      const res = await api.post('/api/proxy/qq-code', { account: uin, force: true })
+      const code = res.data?.data?.code || ''
+      if (!res.data?.ok || !code) {
+        showAlert(`取码失败：${String(res.data?.error || '未返回 Code')}`, 'danger')
+        return
+      }
+      openAddModalWithCode(String(code))
+    }
+    catch (e: any) {
+      showAlert(`取码失败：${String(e?.response?.data?.error || e?.message || '请求失败')}`, 'danger')
+    }
+  }
+
+  function openAddModalWithCode(code: string) {
+    pendingQuickCode.value = code
+    openAddModal()
   }
 
   function openAddModal() {
@@ -223,6 +252,8 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
     selectFirstAccountIfNeeded,
     openSettings,
     openAddModal,
+    pendingQuickCode,
+    quickFetchCode,
     openEditModal,
     handleDelete,
     confirmDelete,

@@ -173,6 +173,8 @@ const {
   fetchAccounts,
   selectFirstAccountIfNeeded,
   openAddModal,
+  pendingQuickCode,
+  quickFetchCode,
   openEditModal,
   handleDelete,
   confirmDelete,
@@ -473,6 +475,7 @@ onMounted(async () => {
           :add-account-disabled-reason="addAccountDisabledReason"
           :is-account-ops-disabled="isAccountOpsDisabled"
           :show-modal="showModal"
+          :initial-code="pendingQuickCode"
           :editing-account="editingAccount"
           :show-delete-confirm="showDeleteConfirm"
           :delete-loading="deleteLoading"
@@ -483,6 +486,7 @@ onMounted(async () => {
           :default-plan-setting-id="defaultPlanSettingId"
           :default-plan-applying-id="defaultPlanApplyingId"
           @add="openAddModal"
+          @quick-code="quickFetchCode"
           @clear-stopped="openClearStoppedConfirm"
           @refresh-wx-codes="refreshWxCodesNow"
           @select="selectAccount"
