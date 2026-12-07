@@ -371,6 +371,10 @@ function createRuntimeEngine(options = {}) {
                     if (acc.platform === 'wx' && acc.loginBuffer) {
                         const refreshed = await autoCodeRefresh.refreshAccountCode(acc.id, 'startup');
                         if (!refreshed) await launchWorker(acc);
+                    } else if (typeof dataProvider.startAccount === 'function') {
+                        // 走 provider 的启动路径：QQ 先用萌卡取新 Code、微信先用应用宝取码，
+                        // 再拉起 Worker，避免开机时拿旧 Code 撞 400 再等重登。
+                        await dataProvider.startAccount(acc.id);
                     } else {
                         await launchWorker(acc);
                     }

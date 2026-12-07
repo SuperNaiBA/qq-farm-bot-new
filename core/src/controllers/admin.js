@@ -805,7 +805,7 @@ function startAdminServer(dataProvider) {
   registerMobileLoginCompatRoutes({ app, requireAdminToken });
   registerAdminProxyRoutes({ app, logger: adminLogger });
   registerAdminYYBRoutes({ app, store });
-  registerAdminMengkaRoutes({ app, store });
+  registerAdminMengkaRoutes({ app, store, provider });
 
   // ==================== 活动插件宿主 ====================
   // 顺序敏感：插件路由必须先于 SPA fallback 注册（ctx.route 会自动插到 '*' 之前，

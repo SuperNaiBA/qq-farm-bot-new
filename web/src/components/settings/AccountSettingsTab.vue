@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import AccountModal from '@/components/AccountModal.vue'
+import MengkaConfigModal from '@/components/MengkaConfigModal.vue'
+import YybConfigModal from '@/components/YybConfigModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { getPlatformClass, getPlatformLabel } from '@/stores/account'
@@ -28,9 +30,11 @@ const props = defineProps<{
   defaultPlanApplyingId: string
 }>()
 
+const showMengkaConfig = ref(false)
+const showYybConfig = ref(false)
+
 const emit = defineEmits<{
   add: []
-  quickCode: []
   clearStopped: []
   refreshWxCodes: []
   select: [account: any]
@@ -134,7 +138,7 @@ function accountAvatar(acc: any) {
       <h3 class="text-lg text-gray-900 font-bold dark:text-gray-100">
         账号管理
       </h3>
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
         <BaseButton
           variant="outline"
           size="sm"
@@ -160,15 +164,25 @@ function accountAvatar(acc: any) {
         </BaseButton>
         <BaseButton
           v-if="userIsAdmin"
-          variant="secondary"
+          variant="ghost"
           size="sm"
-          :disabled="accountsLoading"
-          title="一键取一个 QQ Code 并直接带进添加账号弹窗"
-          @click="emit('quickCode')"
+          title="萌卡取码配置（QQ 取码来源）"
+          @click="showMengkaConfig = true"
         >
           <div class="i-carbon-qr-code mr-2" />
-          <span class="hidden sm:inline">快速取码</span>
-          <span class="sm:hidden">取码</span>
+          <span class="hidden sm:inline">萌卡配置</span>
+          <span class="sm:hidden">萌卡</span>
+        </BaseButton>
+        <BaseButton
+          v-if="userIsAdmin"
+          variant="ghost"
+          size="sm"
+          title="第三方应用宝配置（微信 Code 获取）"
+          @click="showYybConfig = true"
+        >
+          <div class="i-carbon-flash mr-2" />
+          <span class="hidden sm:inline">应用宝配置</span>
+          <span class="sm:hidden">应用宝</span>
         </BaseButton>
         <BaseButton
           variant="primary"
@@ -361,6 +375,9 @@ function accountAvatar(acc: any) {
         </div>
       </div>
     </div>
+
+    <MengkaConfigModal :show="showMengkaConfig" @close="showMengkaConfig = false" />
+    <YybConfigModal :show="showYybConfig" @close="showYybConfig = false" />
 
     <AccountModal
       :show="showModal"

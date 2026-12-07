@@ -92,7 +92,7 @@ watch(() => props.show, (v) => { if (v) void load() })
 
 <template>
   <NModal :show="show" @update:show="v => !v && emit('close')">
-    <div class="mengka-modal rounded-2xl bg-white p-5 shadow-xl dark:bg-gray-800 sm:max-w-lg">
+    <div class="mengka-modal mx-3 max-h-[90vh] w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl bg-white p-4 shadow-xl dark:bg-gray-800 sm:w-auto sm:max-w-lg sm:p-5">
       <h3 class="mb-4 text-lg font-bold">萌卡配置（QQ 取码来源）</h3>
       <div v-if="error" class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-400">
         {{ error }}

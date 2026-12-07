@@ -104,7 +104,8 @@ async function bootstrap() {
 
     runtimeEngine.start({
         startAdminServer: true,
-        autoStartAccounts: false,
+        // 重启后自动拉起账号（微信无免扫码凭证的会被跳过，避免互顶）
+        autoStartAccounts: true,
     }).catch((err) => {
         mainLogger.error('runtime bootstrap failed', {
             error: err && err.message ? err.message : String(err),

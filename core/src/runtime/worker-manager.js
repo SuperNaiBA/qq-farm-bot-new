@@ -143,6 +143,12 @@ function createWorkerManager(deps) {
     const WATCHDOG_PING_MS = 30000;
     const WATCHDOG_TIMEOUT_MS = 180000;
     const WATCHDOG_MAX_RESTARTS = 3;
+    // 「用户希望它在跑」的账号集合：只有主动启动才加入，主动停止才移除。
+    // 掉线（Worker 意外退出）时据此自动重连；面板重启后集合清空，不会乱拉起。
+    const desiredRunning = new Set();
+    const reloginScheduledAt = new Map();
+    // 被顶号后的冷却期：别和别的终端抢登录，交给 scheduleAutoRelogin 的重登阶梯
+    const kickCooldownUntil = new Map();
     // 微信账号下线提醒的延迟确认窗口：自动刷新 Code（含重启 Worker）实测约需 10 秒上下，
     // 窗口内恢复在线则撤销提醒，避免"刚推送下线提醒就自动刷新成功"的误报
     const WECHAT_REMINDER_CONFIRM_DELAY_MS = 15000;
@@ -633,6 +639,14 @@ function createWorkerManager(deps) {
                 const reason = `worker_exit:code=${code == null ? 'unknown' : code},signal=${signal || 'none'}${wrk.fatalCause ? `,cause=${wrk.fatalCause}` : ''}`;
                 notifyAbnormalOffline(account.id, wrk, reason, 'worker_unexpected_exit',
                     `账号 ${displayName} 异常掉线（Worker 意外退出${wrk.fatalCause ? `：${wrk.fatalCause}` : '，请核对服务端控制台日志'}）`);
+                // 掉线重连：用户主动启动过的账号，异常退出后按重登阶梯自动拉起
+                const inKickCooldown = Date.now() < Number(kickCooldownUntil.get(String(account.id)) || 0);
+                if (!inKickCooldown && desiredRunning.has(String(account.id)) && typeof scheduleAutoRelogin === 'function') {
+                    log('系统', `账号 ${displayName} 异常掉线，已排入自动重连`, {
+                        accountId: String(account.id), accountName: displayName
+                    });
+                    scheduleAutoRelogin(account.id, `worker_exit:${wrk.fatalCause || code || 'unknown'}`);
+                }
             }
 
             scheduler.clear(`force_kill_${  account.id}`);
@@ -641,6 +655,7 @@ function createWorkerManager(deps) {
             delete workers[account.id];
         });
 
+        desiredRunning.add(String(account.id));
         return true;
     }
 
@@ -801,6 +816,7 @@ function createWorkerManager(deps) {
             ? accountOrId
             : (findAccount(accountOrId) || { id: accountOrId });
         if (!account || account.id === undefined || account.id === null) return;
+        desiredRunning.delete(String(account.id));
         const wrk = workers[account.id];
         if (wrk) { wrk.stopping = true; await endWorker(wrk, 'stop'); }
         if (managed) {
@@ -1079,16 +1095,30 @@ function createWorkerManager(deps) {
                 const account = findAccount(accountId);
                 const isWx = String(account && account.platform || '') === 'wx';
                 if (!isWx) {
-                    // QQ 号没有可再生凭证：刷不回来，继续按阶梯重试只会
-                    // 反复用已失效的 Code 撞 400，日志刷屏还拖着别的号一起掉。
-                    // 这里直接停下，等用户重新扫码。
-                    log('警告', `账号 ${wrk.name} 的 Code 已失效（QQ 号无法自动刷新），已停止，请重新扫码`, {
-                        accountId, accountName: wrk.name
-                    });
-                    addAccountLog('ws_400_need_rescan', 'Code 已失效，请重新扫码', accountId, wrk.name);
-                    resetLoginSince(accountId);
-                    wrk.stopping = true;
-                    stopWorker(accountId);
+                    // QQ 号本来没有可再生凭证，但接了萌卡之后可以现取 Code：
+                    // 有萌卡就重取一次再重登，没有才停账号等用户扫码。
+                    let mengkaReady = false;
+                    try { mengkaReady = require('../services/qq-code').isMengkaProvider(); }
+                    catch { mengkaReady = false; }
+                    if (mengkaReady && typeof scheduleAutoRelogin === 'function') {
+                        log('系统', `账号 ${wrk.name} Code 失效，已排入自动取码重登`, {
+                            accountId, accountName: wrk.name
+                        });
+                        addAccountLog('ws_400_relogin', 'Code 失效，自动取新 Code 重登', accountId, wrk.name);
+                        resetLoginSince(accountId);
+                        wrk.stopping = true;
+                        stopWorker(accountId);
+                        scheduleAutoRelogin(accountId, 'ws_400_code_expired');
+                    }
+                    else {
+                        log('警告', `账号 ${wrk.name} 的 Code 已失效（QQ 号无法自动刷新），已停止，请重新扫码`, {
+                            accountId, accountName: wrk.name
+                        });
+                        addAccountLog('ws_400_need_rescan', 'Code 已失效，请重新扫码', accountId, wrk.name);
+                        resetLoginSince(accountId);
+                        wrk.stopping = true;
+                        stopWorker(accountId);
+                    }
                 } else if (typeof refreshAccountCode === 'function') {
                     const existingRefresh = credentialRefreshes.get(accountId);
                     if (existingRefresh?.proc !== proc) {
@@ -1121,6 +1151,8 @@ function createWorkerManager(deps) {
                 accountName: wrk.name
             });
 
+            // 被顶号后 90 秒内不再由巡检触发重连，避免和另一台终端互顶
+            kickCooldownUntil.set(String(accountId), Date.now() + 90 * 1000);
             notifyAbnormalOffline(accountId, wrk, `kickout:${reason}`);
             addAccountLog('kickout_stop',
                 `账号 ${  wrk.name  } 被踢下线，已自动停止`,
@@ -1310,6 +1342,24 @@ function createWorkerManager(deps) {
     // 启动 2 分钟后试一次，之后每 10 分钟轮询：每轮只读几小批，读完当天预算就停
     scheduler.setTimeoutTask('friend_pool_auto_read_boot', 120000, kickFriendPoolAutoRead);
     scheduler.setIntervalTask('friend_pool_auto_read', 10 * 60 * 1000, kickFriendPoolAutoRead);
+
+    // 掉线重连巡检：每分钟看一次「用户希望它在跑」但当前没有 Worker 的账号
+    scheduler.setIntervalTask('relogin_watchdog', 60 * 1000, () => {
+        if (typeof scheduleAutoRelogin !== 'function') return;
+        for (const accountId of Array.from(desiredRunning)) {
+            if (workers[accountId]) continue;
+            if (Date.now() < Number(kickCooldownUntil.get(accountId) || 0)) continue;
+            const last = Number(reloginScheduledAt.get(accountId) || 0);
+            if (Date.now() - last < 60 * 1000) continue;
+            reloginScheduledAt.set(accountId, Date.now());
+            const account = findAccount(accountId);
+            log('系统', `账号 ${account ? account.name : accountId} 当前不在运行，尝试自动重连`, {
+                accountId, accountName: account ? account.name : ''
+            });
+            try { scheduleAutoRelogin(accountId, 'watchdog_offline'); }
+            catch (error) { log('警告', `自动重连排队失败：${error && error.message ? error.message : error}`, { accountId }); }
+        }
+    }, { preventOverlap: true });
 
     scheduler.setIntervalTask('watchdog_tick', WATCHDOG_PING_MS, () => {
         const now = Date.now();

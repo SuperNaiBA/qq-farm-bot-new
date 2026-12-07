@@ -158,6 +158,45 @@ function createDataProvider(deps) {
         });
     }
 
+    /** 启动前按平台自动取一次 Code（QQ→萌卡，微信→应用宝），失败不抛错 */
+    async function autoFetchCodeBeforeStart(account) {
+        try {
+            const accountId = String(account && account.id || '');
+            if (!accountId) return;
+            let uin = String(account.uin || account.qq || account.openid || account.wxid || '').trim();
+            if (account.platform !== 'wx' && !uin) {
+                // 手动添加的 QQ 账号可能没写 uin：回退到萌卡配置里的默认 QQ 号
+                try {
+                    const mengkaCfg = (store.getMengkaConfig && store.getMengkaConfig()) || {};
+                    uin = String(mengkaCfg.selfId || '').trim();
+                    if (uin) store.addOrUpdateAccount({ id: accountId, uin, qq: uin });
+                }
+                catch { /* 忽略 */ }
+            }
+            if (!uin) return;
+            if (account.platform === 'wx') {
+                const yyb = require('../services/yyb-code');
+                if (!yyb.yybConfig().apiBase) return;
+                const result = await yyb.fetchWxCodeByOpenid(uin);
+                if (result.ok && result.code) {
+                    store.addOrUpdateAccount({ id: accountId, code: result.code });
+                    account.code = result.code;
+                }
+                return;
+            }
+            const mengka = require('../services/qq-code');
+            if (!mengka.isMengkaProvider()) return;
+            const result = await mengka.requestQqMiniappCode(uin);
+            if (result && result.code) {
+                store.addOrUpdateAccount({ id: accountId, code: result.code });
+                account.code = result.code;
+            }
+        }
+        catch (e) {
+            try { console.warn('[start] 启动前自动取码失败:', e && e.message); } catch {}
+        }
+    }
+
     return {
         /** 活动插件宿主使用：向全部 worker 广播消息 / 按账号同步配置快照 */
         sendToWorkers,
@@ -549,6 +588,8 @@ function createDataProvider(deps) {
             if (!account) return false;
             if (typeof deps.assertAccountStartAllowed === 'function') deps.assertAccountStartAllowed(account);
             if (typeof scheduleAutoCodeRefresh === 'function') scheduleAutoCodeRefresh(account.id);
+            // 启动前自动取码：QQ 走萌卡、微信走应用宝；取不到沿用已有 Code，不阻塞启动
+            await autoFetchCodeBeforeStart(account);
             // 手动启动 QQ 账号必然要重新扫码/填 Code，按用户约定从这次登录重新计时
             if (account.platform !== 'wx' && typeof store.clearAccountLogin === 'function') {
                 store.clearAccountLogin(account.id);

@@ -173,8 +173,6 @@ const {
   fetchAccounts,
   selectFirstAccountIfNeeded,
   openAddModal,
-  pendingQuickCode,
-  quickFetchCode,
   openEditModal,
   handleDelete,
   confirmDelete,
@@ -188,6 +186,7 @@ const {
 
 // 当前选中的账号（依赖 useAccountSettings 解构出的 accounts / currentAccountId）
 const currentAccount = computed(() => accounts.value.find((acc: any) => acc.id === currentAccountId.value))
+
 
 /** 账号配置编辑权限：超级管理员可操作任意账号，普通用户只能操作自己添加的账号 */
 const isCurrentAccountEditable = computed(() => {
@@ -460,7 +459,7 @@ onMounted(async () => {
         <ServerStatusBadge class="mb-2 ml-2 shrink-0 sm:mb-0 sm:ml-0 sm:mr-2" />
       </div>
 
-      <div class="p-4">
+      <div class="p-2 sm:p-4">
         <!-- 账号管理 -->
         <AccountSettingsTab
           v-if="activeTab === 'account'"
@@ -475,7 +474,7 @@ onMounted(async () => {
           :add-account-disabled-reason="addAccountDisabledReason"
           :is-account-ops-disabled="isAccountOpsDisabled"
           :show-modal="showModal"
-          :initial-code="pendingQuickCode"
+          :initial-code="''"
           :editing-account="editingAccount"
           :show-delete-confirm="showDeleteConfirm"
           :delete-loading="deleteLoading"
@@ -486,7 +485,6 @@ onMounted(async () => {
           :default-plan-setting-id="defaultPlanSettingId"
           :default-plan-applying-id="defaultPlanApplyingId"
           @add="openAddModal"
-          @quick-code="quickFetchCode"
           @clear-stopped="openClearStoppedConfirm"
           @refresh-wx-codes="refreshWxCodesNow"
           @select="selectAccount"

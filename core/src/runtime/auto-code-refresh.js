@@ -28,6 +28,9 @@ function createAutoCodeRefreshService(deps) {
   const generations = new Map();
   const reloginStreak = new Map();
   const inFlight = new Map();
+  // 掉线重登用独立定时器（与 li 版一致）：调度器会被 stopAccount/场景切换清掉，
+  // 重登这种「一次性、必须执行」的动作不适合挂在周期调度上。
+  const reloginTimers = new Map();
   const MAX_DAILY_RECOVERIES = 8;
   const MAX_CONSECUTIVE_FAILURES = 3;
 
@@ -220,6 +223,8 @@ function createAutoCodeRefreshService(deps) {
     generations.set(key, (generations.get(key) || 0) + 1);
     reloginStreak.delete(key);
     scheduler.clear(`relogin_${key}`);
+    const timer = reloginTimers.get(key);
+    if (timer) { clearTimeout(timer); reloginTimers.delete(key); }
   }
 
   function stopAccount(accountId) {
@@ -231,12 +236,116 @@ function createAutoCodeRefreshService(deps) {
     scheduler.clear(`relogin_${String(accountId || '')}`);
   }
 
-  function scheduleRelogin(accountId, reason = 'offline') {
-    if (stopped.has(String(accountId))) return false;
-    const cfg = normalizeConfig(accountId);
-    if (!cfg.enabled) return false;
+  /** QQ 账号自动重连：萌卡取新 Code 后重启 Worker（与微信的凭证刷新等价） */
+  async function reloginQq(accountId, reason) {
+    const key = String(accountId);
+    if (stopped.has(key)) return;
     const account = findAccount(accountId);
-    if (!account || account.platform !== 'wx' || !account.loginBuffer) return false;
+    if (!account) return;
+    const controls = typeof resolveWorkerControls === 'function' ? (resolveWorkerControls() || {}) : {};
+    try {
+      const qqCode = require('../services/qq-code');
+      let uin = String(account.uin || account.qq || '').trim();
+      if (!uin) {
+        const mengkaCfg = (store.getMengkaConfig && store.getMengkaConfig()) || {};
+        uin = String(mengkaCfg.selfId || '').trim();
+        if (uin) addOrUpdateAccount({ id: account.id, uin, qq: uin });
+      }
+      if (uin && qqCode.isMengkaProvider()) {
+        const result = await qqCode.requestQqMiniappCode(uin);
+        if (result && result.code) {
+          addOrUpdateAccount({ id: account.id, code: result.code });
+          account.code = result.code;
+        }
+      }
+    }
+    catch (e) {
+      addAccountLog('auto_relogin_code_failed',
+        `账号 ${account.name} 自动重连取码失败：${e && e.message ? e.message : e}`,
+        accountId, account.name, { reason });
+    }
+    const latest = findAccount(accountId) || account;
+    const recovery = getRecoveryState(accountId);
+    try {
+      if (typeof controls.restartWorker === 'function') controls.restartWorker(latest);
+      else if (typeof controls.startWorker === 'function') controls.startWorker(latest);
+      recovery.attempts += 1;
+      log('系统', `账号 ${latest.name} 自动重连：已重新拉起 Worker`, {
+        accountId: key, accountName: latest.name, reason,
+      });
+      addAccountLog('auto_reconnect', `账号 ${latest.name} 掉线后自动重连`, accountId, latest.name, { reason });
+    }
+    catch (e) {
+      recovery.failures += 1;
+      addAccountLog('auto_reconnect_failed',
+        `账号 ${latest.name} 自动重连失败：${e && e.message ? e.message : e}`,
+        accountId, latest.name, { reason });
+    }
+  }
+
+  /** 微信账号没有 loginBuffer 时的重登：应用宝按 openid 现取 Code 再拉起 */
+  async function reloginWxByYyb(accountId, reason) {
+    const key = String(accountId);
+    if (stopped.has(key)) return;
+    const account = findAccount(accountId);
+    if (!account) return;
+    const controls = typeof resolveWorkerControls === 'function' ? (resolveWorkerControls() || {}) : {};
+    try {
+      const yyb = require('../services/yyb-code');
+      const openid = String(account.uin || account.openid || account.wxid || '').trim();
+      if (openid && yyb.yybConfig().apiBase) {
+        const result = await yyb.fetchWxCodeByOpenid(openid);
+        if (result.ok && result.code) {
+          addOrUpdateAccount({ id: account.id, code: result.code });
+          account.code = result.code;
+        }
+        else {
+          addAccountLog('auto_relogin_code_failed',
+            `账号 ${account.name} 应用宝取码失败：${result.error || '未知错误'}`,
+            accountId, account.name, { reason });
+        }
+      }
+    }
+    catch (e) {
+      addAccountLog('auto_relogin_code_failed',
+        `账号 ${account.name} 应用宝取码异常：${e && e.message ? e.message : e}`,
+        accountId, account.name, { reason });
+    }
+    const latest = findAccount(accountId) || account;
+    const recovery = getRecoveryState(accountId);
+    try {
+      if (typeof controls.restartWorker === 'function') controls.restartWorker(latest);
+      else if (typeof controls.startWorker === 'function') controls.startWorker(latest);
+      recovery.attempts += 1;
+      log('系统', `账号 ${latest.name} 自动重连：已重新拉起 Worker（应用宝取码）`, {
+        accountId: key, accountName: latest.name, reason,
+      });
+      addAccountLog('auto_reconnect', `账号 ${latest.name} 掉线后自动重连（应用宝取码）`, accountId, latest.name, { reason });
+    }
+    catch (e) {
+      recovery.failures += 1;
+      addAccountLog('auto_reconnect_failed',
+        `账号 ${latest.name} 自动重连失败：${e && e.message ? e.message : e}`,
+        accountId, latest.name, { reason });
+    }
+  }
+
+  function scheduleRelogin(accountId, reason = 'offline') {
+    if (stopped.has(String(accountId))) {
+      log('系统', `账号 ${accountId} 已被手动停止，跳过自动重登`, { accountId: String(accountId), reason });
+      return false;
+    }
+    // 掉线重连是「恢复」而不是「定时刷新」，不受自动刷新 Code 开关限制，
+    // 否则没开自动刷新的账号掉线后永远不会自己回来。
+    const cfg = normalizeConfig(accountId);
+    const account = findAccount(accountId);
+    if (!account) {
+      log('警告', `自动重登失败：找不到账号 ${accountId}`, { accountId: String(accountId), reason });
+      return false;
+    }
+    // 微信需要免扫码凭证；QQ 走萌卡取码，不需要 loginBuffer
+    // 微信账号：有 loginBuffer 走凭证续期；没有则用应用宝按 openid 现取 Code 重登
+
     const recovery = getRecoveryState(accountId);
     if (recovery.attempts >= MAX_DAILY_RECOVERIES
       || recovery.failures >= MAX_CONSECUTIVE_FAILURES) {
@@ -244,13 +353,29 @@ function createAutoCodeRefreshService(deps) {
         account.id, account.name, { reason, ...recovery });
       return false;
     }
-    const taskName = `relogin_${String(accountId || '')}`;
-    scheduler.clear(taskName);
     const key = String(accountId);
+    const previous = reloginTimers.get(key);
+    if (previous) { clearTimeout(previous); reloginTimers.delete(key); }
     const attempt = (reloginStreak.get(key) || 0) + 1;
     reloginStreak.set(key, attempt);
     const delayMs = reloginDelayMs(attempt, cfg.intervalMinutes);
-    scheduler.setTimeoutTask(taskName, delayMs, () => refreshAccountCode(accountId, reason));
+    const isWx = account.platform === 'wx';
+    const hasWxCredential = isWx && !!String(account.loginBuffer || '').trim();
+    const timer = setTimeout(() => {
+      reloginTimers.delete(key);
+      log('系统', `自动重登任务触发：${account.name}（${reason}）`, { accountId: key, accountName: account.name, reason });
+      if (stopped.has(key)) {
+        log('系统', `账号 ${account.name} 已被停止，放弃自动重登`, { accountId: key, reason });
+        return;
+      }
+      const run = hasWxCredential
+        ? Promise.resolve(refreshAccountCode(accountId, reason))
+        : isWx
+          ? reloginWxByYyb(accountId, reason)
+          : reloginQq(accountId, reason);
+      Promise.resolve(run).catch(() => null);
+    }, delayMs);
+    reloginTimers.set(key, timer);
     const human = delayMs >= 60000 ? `${Math.round(delayMs / 60000)} 分钟` : `${Math.round(delayMs / 1000)} 秒`;
     log('系统', `账号 ${account.name} 将在 ${human}后自动刷新凭证并重登（第 ${attempt} 次）`, {
       accountId: String(accountId), accountName: account.name, reason, attempt, delayMs,

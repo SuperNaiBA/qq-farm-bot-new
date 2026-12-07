@@ -16,6 +16,7 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
 
   const showModal = ref(false)
   const pendingQuickCode = ref('')
+  const pendingEditCode = ref('')
   const showDeleteConfirm = ref(false)
   const deleteLoading = ref(false)
   const editingAccount = ref<any>(null)
@@ -124,6 +125,28 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
     showModal.value = true
   }
 
+  /** 账号卡片「取码」：用萌卡给该 QQ 账号换新 Code，直接带进编辑弹窗 */
+  async function fetchCodeFor(account: any) {
+    const uin = String(account?.uin || account?.qq || '').trim()
+    if (!uin) {
+      showAlert('该账号缺少 QQ 号，无法取码', 'danger')
+      return
+    }
+    try {
+      const res = await api.post('/api/proxy/qq-code', { account: uin, force: true })
+      const code = res.data?.data?.code || ''
+      if (!res.data?.ok || !code) {
+        showAlert(`取码失败：${String(res.data?.error || '未返回 Code')}`, 'danger')
+        return
+      }
+      pendingEditCode.value = String(code)
+      openEditModal(account)
+    }
+    catch (e: any) {
+      showAlert(`取码失败：${String(e?.response?.data?.error || e?.message || '请求失败')}`, 'danger')
+    }
+  }
+
   function openEditModal(account: any) {
     editingAccount.value = { ...account }
     showModal.value = true
@@ -184,6 +207,11 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
     finally {
       refreshWxCodesLoading.value = false
     }
+  }
+
+  function clearPendingCodes() {
+    pendingQuickCode.value = ''
+    pendingEditCode.value = ''
   }
 
   function handleSaved() {
@@ -253,7 +281,10 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
     openSettings,
     openAddModal,
     pendingQuickCode,
+    pendingEditCode,
+    clearPendingCodes,
     quickFetchCode,
+    fetchCodeFor,
     openEditModal,
     handleDelete,
     confirmDelete,

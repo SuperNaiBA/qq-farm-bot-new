@@ -241,11 +241,6 @@ function updateDropdownPos() {
   }
 }
 
-function onMenuFocusout(event: FocusEvent) {
-  const next = event.relatedTarget as Node | null
-  if (!menuSurface.value?.contains(next) && !triggerRef.value?.contains(next))
-    showAccountDropdown.value = false
-}
 
 function selectAccount(acc: any) {
   accountStore.setCurrentAccount(acc)
@@ -343,7 +338,6 @@ async function handleAccountSaved() {
         class="account-menu-surface fixed z-[9999] overflow-y-auto border border-white/60 rounded-xl bg-white/60 py-1 shadow-xl backdrop-blur-xl backdrop-saturate-150"
         :style="{ top: `${dropdownPos.top}px`, left: `${dropdownPos.left}px`, width: `${dropdownPos.width}px`, maxHeight: `${dropdownPos.maxHeight}px` }"
         @keydown.escape.stop.prevent="closeDropdown"
-        @focusout="onMenuFocusout"
       >
         <div class="custom-scrollbar max-h-72 overflow-y-auto">
           <template v-if="accounts.length > 0">

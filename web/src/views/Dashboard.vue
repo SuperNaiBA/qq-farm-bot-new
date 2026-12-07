@@ -31,7 +31,22 @@ const {
   realtimeConnected,
   currentStatusReady,
 } = storeToRefs(statusStore)
-const { currentAccountId, currentAccount } = storeToRefs(accountStore)
+const { currentAccountId, currentAccount, accounts } = storeToRefs(accountStore)
+
+// 首页左上角账号卡片：点击展开账号列表，选中即切换
+const showAccountSwitcher = ref(false)
+function toggleAccountSwitcher() {
+  showAccountSwitcher.value = !showAccountSwitcher.value
+}
+function switchAccount(acc: any) {
+  accountStore.setCurrentAccount(acc)
+  showAccountSwitcher.value = false
+}
+function accountDotClass(acc: any) {
+  if (acc.online === true && (acc.running || acc.workerAlive)) return 'bg-emerald-500'
+  if (acc.running || acc.workerAlive) return 'bg-amber-500'
+  return 'bg-gray-400'
+}
 const { dashboardItems } = storeToRefs(bagStore)
 
 const logContainer = ref<HTMLElement | null>(null)
@@ -779,8 +794,8 @@ useIntervalFn(updateCountdowns, 1000)
   <RanchDashboard v-if="gameSpace.isRanch" />
   <div v-else class="dashboard-container">
     <div class="game-home">
-      <!-- 用户信息卡片 -->
-      <div class="game-card user-card">
+      <!-- 用户信息卡片（点击切换账号） -->
+      <div class="game-card user-card relative cursor-pointer select-none" @click="toggleAccountSwitcher">
         <div class="user-info-row">
           <img :src="currentAccount?.avatar || '/default-avatar.png'" alt="用户头像" class="user-avatar-large">
           <div class="user-details">
@@ -805,6 +820,30 @@ useIntervalFn(updateCountdowns, 1000)
                 <span v-if="levelForecast.need" class="level-need">{{ levelForecast.need }}</span>
               </span>
             </div>
+          </div>
+          <span class="i-carbon-chevron-down ml-1 shrink-0 opacity-50" :class="{ 'rotate-180': showAccountSwitcher }" style="transition: transform .2s" />
+        </div>
+
+        <!-- 账号切换下拉 -->
+        <div
+          v-if="showAccountSwitcher"
+          class="absolute left-0 right-0 top-full z-50 mt-2 overflow-y-auto rounded-xl border bg-white p-1 shadow-xl dark:bg-gray-800"
+          style="max-height: 60vh"
+          @click.stop
+        >
+          <div
+            v-for="acc in accounts"
+            :key="acc.id"
+            class="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
+            :style="String(currentAccountId) === String(acc.id) ? { backgroundColor: 'color-mix(in srgb, var(--theme-primary) 12%, transparent)' } : {}"
+            @click="switchAccount(acc)"
+          >
+            <span class="h-2 w-2 shrink-0 rounded-full" :class="accountDotClass(acc)" />
+            <span class="min-w-0 flex-1 truncate">{{ acc.name || acc.nick || acc.id }}</span>
+            <span class="shrink-0 text-xs opacity-60">{{ acc.platform === 'wx' ? '微信' : 'QQ' }}</span>
+          </div>
+          <div v-if="!accounts.length" class="px-3 py-2 text-sm opacity-60">
+            暂无账号
           </div>
         </div>
       </div>

@@ -3,7 +3,6 @@ import type { HarAccountPayload } from '@/stores/account'
 import { useEventListener, useIntervalFn } from '@vueuse/core'
 import { computed, reactive, ref, useId, watch } from 'vue'
 import api from '@/api'
-import { DEFAULT_YYB_PARAMS, getCodeFromYYB } from '@/api/yyb'
 import HarLoginPanel from '@/components/HarLoginPanel.vue'
 import MengkaConfigModal from '@/components/MengkaConfigModal.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -12,6 +11,7 @@ import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import { useModalFocus } from '@/composables/useModalFocus'
 import { useLoginFeatureFlagsStore } from '@/stores/login-feature-flags'
 import { useWxLoginStore } from '@/stores/wx-login'
+import { useUserStore } from '@/stores/user'
 import { parseManualLoginInput } from '@/utils/gateway-url'
 
 const props = defineProps<{
@@ -23,15 +23,46 @@ const props = defineProps<{
 const emit = defineEmits(['close', 'saved'])
 
 const showMengkaConfig = ref(false)
-const isAdmin = computed(() => {
+const externalLoading = ref(false)
+const externalSources = ref<any>({ mengka: { enabled: false, accounts: [] }, yyb: { enabled: false, accounts: [] } })
+const externalFetching = ref('')
+
+async function loadExternalAccounts() {
+  if (!isAdmin.value) return
+  externalLoading.value = true
   try {
-    return !!JSON.parse(localStorage.getItem('user') || '{}')?.role
-      || !!localStorage.getItem('admin_token')
+    const res = await api.get('/api/external-accounts')
+    if (res.data?.ok) externalSources.value = res.data.data
   }
-  catch {
-    return false
+  catch { /* 忽略：外部服务不可用时列表为空 */ }
+  finally { externalLoading.value = false }
+}
+
+/** 点外接来源里的账号：取一次 Code 填进表单 */
+async function fetchFromSource(kind: 'mengka' | 'yyb', item: any) {
+  const key = `${kind}:${item.uin || item.openid}`
+  externalFetching.value = key
+  errorMessage.value = ''
+  try {
+    const res = kind === 'mengka'
+      ? await api.post('/api/proxy/qq-code', { account: item.uin })
+      : await api.post('/api/proxy/yyb-code', { openid: item.openid })
+    const code = res.data?.data?.code || ''
+    if (!res.data?.ok || !code) {
+      errorMessage.value = `取码失败: ${res.data?.error || '未返回 Code'}`
+      return
+    }
+    form.code = String(code)
+    form.platform = kind === 'mengka' ? 'qq' : 'wx'
+    if (!form.name) form.name = item.name || ''
   }
-})
+  catch (e: any) {
+    errorMessage.value = `取码失败: ${e?.response?.data?.error || e?.message || '请求失败'}`
+  }
+  finally { externalFetching.value = '' }
+}
+const userStore = useUserStore()
+const isAdmin = computed(() => userStore.isAdmin)
 
 const CODE_QUERY_RE = /[?&]code=([^&]+)/i
 const QR_AUTO_REFRESH_MS = 110_000
@@ -65,7 +96,7 @@ interface CaptureFlowState {
 }
 
 const loginFeatureFlags = useLoginFeatureFlagsStore()
-const activeTab = ref<'wx' | 'qq' | 'capture' | 'manual' | 'yyb' | 'har'>('manual')
+const activeTab = ref<'wx' | 'qq' | 'capture' | 'manual' | 'har'>('manual')
 watch(() => loginFeatureFlags.harLogin, (enabled) => {
   if (!enabled && activeTab.value === 'har')
     activeTab.value = 'manual'
@@ -162,7 +193,6 @@ const yybError = ref('')
 const yybAccountName = ref('BUGDey')
 const yybCode = ref('')
 // YYB 入口开关：由「系统配置 → YY-GO 配置」里的开关控制，默认关闭不显示
-const yybEnabled = ref(false)
 
 const captureHelpSteps = computed(() => captureHelpMode.value === 'first'
   ? [
@@ -445,18 +475,6 @@ async function startQqLogin(forceRefresh = Boolean(qqQrImage.value)) {
   }
 }
 
-async function loadYybCapability() {
-  try {
-    const { data } = await api.get('/api/user/yyb-config')
-    yybEnabled.value = data?.ok && data.config?.enabled === true
-  }
-  catch {
-    yybEnabled.value = false
-  }
-  if (!yybEnabled.value && activeTab.value === 'yyb')
-    activeTab.value = 'manual'
-}
-
 async function loadCaptureConfig() {
   try {
     const { data } = await api.get('/api/capture/config')
@@ -678,30 +696,6 @@ async function submitManual() {
 }
 
 /**
- * YYB 获取 Code 功能
- * 从YYB系统获取微信登录Code并自动添加账号
- */
-async function getYYBCode() {
-  yybError.value = ''
-  yybLoading.value = true
-
-  try {
-    // 调用YYB API获取code
-    const code = await getCodeFromYYB(DEFAULT_YYB_PARAMS)
-
-    // 只填充code到输入框，让用户手动点击确定按钮提交
-    form.code = code
-    yybCode.value = code
-  }
-  catch (error: any) {
-    yybError.value = error.message || 'YYB获取失败'
-  }
-  finally {
-    yybLoading.value = false
-  }
-}
-
-/**
  * 重置YYB状态
  */
 function resetYYBState() {
@@ -745,11 +739,11 @@ watch(() => props.show, (newVal) => {
     void loginFeatureFlags.load()
     void loadCaptureConfig()
     void loadQqCapability()
-    void loadYybCapability()
+    void loadExternalAccounts()
     if (props.editData) {
       activeTab.value = 'manual'
       form.name = props.editData.name || ''
-      form.code = props.editData.code || ''
+      form.code = props.initialCode || props.editData.code || ''
       form.platform = props.editData.platform || 'qq'
       wxAccountName.value = props.editData.name || ''
       qqAccountName.value = props.editData.name || ''
@@ -783,10 +777,6 @@ watch(activeTab, (tab) => {
     activeTab.value = 'manual'
     return
   }
-  if (tab === 'yyb' && !yybEnabled.value) {
-    activeTab.value = 'manual'
-    return
-  }
   if (tab === 'qq' && !qqEnabled.value) {
     activeTab.value = 'manual'
     return
@@ -814,7 +804,7 @@ useModalFocus(() => props.show, modalSurface, close)
        fixed 定位会被降级成局部定位，遮罩只能盖住卡片那一片。 -->
   <Teleport to="body">
     <div v-if="show" class="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50">
-      <div ref="modalSurface" role="dialog" aria-modal="true" :aria-labelledby="`${modalId}-title`" tabindex="-1" class="modal-glass max-h-[90vh] max-w-md w-full overflow-hidden rounded-lg shadow-xl">
+      <div ref="modalSurface" role="dialog" aria-modal="true" :aria-labelledby="`${modalId}-title`" tabindex="-1" class="modal-glass mx-3 max-h-[92vh] w-[calc(100vw-1.5rem)] max-w-md overflow-hidden rounded-xl shadow-xl sm:mx-0 sm:w-full">
         <div class="flex items-center justify-between border-b p-4" :style="{ borderColor: 'color-mix(in srgb, var(--theme-text) 10%, transparent)' }">
           <h3 :id="`${modalId}-title`" class="text-lg font-semibold" :style="{ color: 'var(--theme-text)' }">
             {{ editData ? '编辑账号' : '添加账号' }}
@@ -829,13 +819,61 @@ useModalFocus(() => props.show, modalSurface, close)
             {{ errorMessage }}
           </div>
 
-          <!-- 取码来源配置：萌卡直连 / 外部应用宝（仅管理员可见） -->
-          <div v-if="isAdmin" class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border p-3" :style="{ borderColor: 'color-mix(in srgb, var(--theme-primary) 25%, transparent)', background: 'color-mix(in srgb, var(--theme-primary) 6%, transparent)' }">
-            <span class="text-xs font-medium" :style="{ color: 'var(--theme-text)' }">取码来源</span>
-            <BaseButton variant="ghost" size="sm" @click="showMengkaConfig = true">
-              <span class="i-carbon-qr-code mr-1" />
-              萌卡配置
-            </BaseButton>
+          <!-- 外接取码来源：直接列出可取码的账号，点一下现取 -->
+          <div v-if="isAdmin" class="mb-4 rounded-xl border p-3" :style="{ borderColor: 'color-mix(in srgb, var(--theme-primary) 25%, transparent)' }">
+            <div class="mb-2 text-xs font-medium" :style="{ color: 'var(--theme-text)' }">
+              外接取码来源
+              <span class="ml-1 opacity-60">点账号直接取码填入（QQ 走萌卡、微信走应用宝）</span>
+            </div>
+
+            <div class="mb-2">
+              <div class="mb-1 flex items-center gap-1.5 text-[11px] opacity-70">
+                <span class="i-carbon-qq-plot" /> 萌卡（QQ）
+                <span v-if="!externalSources.mengka.enabled" class="text-amber-600">未启用</span>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="item in externalSources.mengka.accounts"
+                  :key="`m-${item.uin}`"
+                  type="button"
+                  class="flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition-colors disabled:opacity-50"
+                  :style="{ borderColor: 'color-mix(in srgb, var(--theme-primary) 30%, transparent)', color: 'var(--theme-text)' }"
+                  :disabled="!externalSources.mengka.enabled || externalFetching === `mengka:${item.uin}`"
+                  @click="fetchFromSource('mengka', item)"
+                >
+                  <span class="h-2 w-2 shrink-0 rounded-full" :class="item.connected ? 'bg-emerald-500' : (item.online ? 'bg-amber-500' : 'bg-gray-400')" />
+                  <span class="font-medium">{{ item.name }}</span>
+                  <span class="opacity-60">{{ item.uin }}</span>
+                  <span v-if="externalFetching === `mengka:${item.uin}`" class="opacity-60">取码中…</span>
+                </button>
+                <span v-if="!externalSources.mengka.accounts.length" class="text-xs opacity-50">暂无 QQ 账号</span>
+              </div>
+            </div>
+
+            <div>
+              <div class="mb-1 flex items-center gap-1.5 text-[11px] opacity-70">
+                <span class="i-carbon-flash" /> 应用宝（微信）
+                <span v-if="!externalSources.yyb.enabled" class="text-amber-600">未配置</span>
+                <span v-else-if="externalSources.yyb.error" class="text-red-500">{{ externalSources.yyb.error }}</span>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="item in externalSources.yyb.accounts"
+                  :key="`y-${item.openid}`"
+                  type="button"
+                  class="flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition-colors disabled:opacity-50"
+                  :style="{ borderColor: 'color-mix(in srgb, var(--theme-primary) 30%, transparent)', color: 'var(--theme-text)' }"
+                  :disabled="!externalSources.yyb.enabled || externalFetching === `yyb:${item.openid}`"
+                  @click="fetchFromSource('yyb', item)"
+                >
+                  <span class="h-2 w-2 shrink-0 rounded-full" :class="item.online ? 'bg-emerald-500' : 'bg-red-400'" />
+                  <span class="font-medium">{{ item.name }}</span>
+                  <span v-if="externalFetching === `yyb:${item.openid}`" class="opacity-60">取码中…</span>
+                </button>
+                <span v-if="!externalSources.yyb.accounts.length" class="text-xs opacity-50">暂无应用宝账号</span>
+              </div>
+            </div>
+
           </div>
 
           <div class="mb-4 flex flex-wrap border-b" :style="{ borderColor: 'color-mix(in srgb, var(--theme-text) 10%, transparent)' }">
@@ -858,18 +896,6 @@ useModalFocus(() => props.show, modalSurface, close)
               @click="activeTab = 'manual'"
             >
               手动填码
-            </button>
-            <button
-              v-if="yybEnabled"
-              class="flex-1 py-2 text-center text-sm font-medium transition-colors"
-              :class="activeTab === 'yyb' ? 'border-b-2' : 'opacity-60'"
-              :style="{
-                color: activeTab === 'yyb' ? 'var(--theme-primary)' : 'var(--theme-text)',
-                borderColor: 'var(--theme-primary)',
-              }"
-              @click="activeTab = 'yyb'"
-            >
-              YYB获取
             </button>
             <button
               class="flex-1 py-2 text-center text-sm font-medium transition-colors"
@@ -1264,44 +1290,6 @@ useModalFocus(() => props.show, modalSurface, close)
             </div>
           </div>
 
-          <div v-if="activeTab === 'yyb'" class="space-y-4">
-            <BaseInput
-              v-model="form.name"
-              label="账号备注（可选）"
-              placeholder="默认：BUGDey"
-            />
-
-            <BaseTextarea
-              v-model="form.code"
-              label="Code"
-              placeholder="点击下方按钮获取Code"
-              :rows="3"
-            />
-
-            <div v-if="errorMessage" class="text-sm text-red-600">
-              {{ errorMessage }}
-            </div>
-
-            <div class="flex justify-end gap-2 pt-4">
-              <BaseButton variant="outline" @click="close">
-                取消
-              </BaseButton>
-              <BaseButton
-                variant="outline"
-                :loading="yybLoading"
-                @click="getYYBCode"
-              >
-                获取Code
-              </BaseButton>
-              <BaseButton
-                variant="primary"
-                :loading="loading"
-                @click="submitManual"
-              >
-                保存
-              </BaseButton>
-            </div>
-          </div>
         </div>
       </div>
 
