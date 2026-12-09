@@ -35,6 +35,7 @@ const showYybConfig = ref(false)
 
 const emit = defineEmits<{
   add: []
+  syncMengka: []
   clearStopped: []
   refreshWxCodes: []
   select: [account: any]
@@ -183,6 +184,17 @@ function accountAvatar(acc: any) {
           <div class="i-carbon-flash mr-2" />
           <span class="hidden sm:inline">应用宝配置</span>
           <span class="sm:hidden">应用宝</span>
+        </BaseButton>
+        <BaseButton
+          v-if="userIsAdmin"
+          variant="ghost"
+          size="sm"
+          title="把萌卡框架里在线的 QQ 账号导入农场（已存在的跳过）"
+          @click="emit('syncMengka')"
+        >
+          <div class="i-carbon-cloud-download mr-2" />
+          <span class="hidden sm:inline">同步萌卡账号</span>
+          <span class="sm:hidden">同步</span>
         </BaseButton>
         <BaseButton
           variant="primary"

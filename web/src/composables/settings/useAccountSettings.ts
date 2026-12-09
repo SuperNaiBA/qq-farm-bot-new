@@ -180,6 +180,23 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
     }
   }
 
+  async function syncMengkaAccounts() {
+    try {
+      const res = await api.post('/api/mengka/sync-accounts', { autoStart: false })
+      if (res.data?.ok) {
+        const d = res.data.data || {}
+        await accountStore.fetchAccounts()
+        showAlert(d.added > 0 ? `已从萌卡导入 ${d.added} 个账号（共 ${d.total} 个）；如需运行请单独点启动，注意同一号别在手机上同时登录` : `萌卡 ${d.total} 个账号均已在农场中，无需导入`, 'primary')
+      }
+      else {
+        showAlert(`同步失败：${res.data?.error || '未知错误'}`, 'danger')
+      }
+    }
+    catch (e: any) {
+      showAlert(`同步失败：${e?.response?.data?.error || e?.message || '请求失败'}`, 'danger')
+    }
+  }
+
   async function refreshWxCodesNow() {
     if (refreshWxCodesLoading.value)
       return
@@ -284,6 +301,7 @@ export function useAccountSettings(showAlert: (message: string, type?: AlertType
     pendingEditCode,
     clearPendingCodes,
     quickFetchCode,
+    syncMengkaAccounts,
     fetchCodeFor,
     openEditModal,
     handleDelete,
