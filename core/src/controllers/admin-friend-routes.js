@@ -115,8 +115,36 @@ function registerAdminFriendRoutes({
       const data = await provider.getFriends(accountId, forceSync);
       // Preserve the public array payload for existing API consumers.
       const friends = Array.isArray(data) ? data : (Array.isArray(data?.friends) ? data.friends : undefined);
+      // open_id → gid 桥接诊断：open_id 库里有几个能在当前游戏好友里换到 gid
+      let bridgeStats = null;
+      try {
+        const oidFromAvatar = (url) => {
+          const m = String(url || "").match(/qqapp\/\d+\/([0-9A-Fa-f]{16,64})\//);
+          return m ? m[1].toUpperCase() : "";
+        };
+        const gidByOpen = new Map();
+        for (const f of (Array.isArray(friends) ? friends : [])) {
+          const o = oidFromAvatar(f && f.avatarUrl);
+          if (o && f && f.gid) gidByOpen.set(o, String(f.gid));
+        }
+        const foSvc = require("../services/friend-openids");
+        const nameById = new Map((foSvc.getEntries ? foSvc.getEntries() : []).map(e => [String(e.openId).toUpperCase(), e.name]));
+        const openIds = foSvc.getOpenIds();
+        const unresolvedIds = openIds.filter(id => !gidByOpen.has(String(id).toUpperCase()));
+        const resolved = openIds.length - unresolvedIds.length;
+        bridgeStats = {
+          openIdTotal: openIds.length,
+          resolved,
+          unresolved: unresolvedIds.length,
+          friendCount: Array.isArray(friends) ? friends.length : 0,
+          hitRate: openIds.length ? Math.round(resolved * 100 / openIds.length) : 0,
+          unresolvedNames: unresolvedIds.slice(0, 20).map(id => nameById.get(String(id).toUpperCase()) || String(id).slice(0, 8) + "…"),
+        };
+      }
+      catch (e) { bridgeStats = null; }
       res.json({ ok: data?.failed !== true, data: friends,
         qqSyncDiagnostics: data?.qqSyncDiagnostics || null,
+        bridgeStats,
         ...(data?.failed ? { error: data.error } : {}) });
     } catch (error) {
       sendProviderError(res, error);

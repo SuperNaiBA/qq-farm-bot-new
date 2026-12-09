@@ -45,6 +45,14 @@ void props
       <div v-if="activeTab === 'friends' && friendsCount" class="text-sm text-gray-900 font-medium dark:text-gray-100">
         共 {{ filteredFriendsCount }}/{{ friendsCount }} 名好友
       </div>
+      <div
+        v-if="activeTab === 'friends' && friendStore.bridgeStats"
+        class="rounded-full px-2 py-1 text-xs tabular-nums"
+        :style="{ background: 'color-mix(in srgb, var(--theme-primary) 12%, transparent)', color: 'var(--theme-primary)' }"
+        :title="`open_id→gid 桥接解析率：${friendStore.bridgeStats.resolved}/${friendStore.bridgeStats.openIdTotal} 已换到 gid；未解析 ${friendStore.bridgeStats.unresolved} 个（疑似已删好友或待 SyncAll）：${(friendStore.bridgeStats.unresolvedNames||[]).join('、')}`"
+      >
+        open_id 桥接 {{ friendStore.bridgeStats.hitRate }}%（{{ friendStore.bridgeStats.resolved }}/{{ friendStore.bridgeStats.openIdTotal }}）
+      </div>
       <div v-else-if="activeTab === 'close-friends'" class="text-sm text-gray-900 font-medium dark:text-gray-100">
         密友关系、申请与互动
       </div>

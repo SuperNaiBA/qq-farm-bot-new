@@ -40,6 +40,7 @@ export interface QqSyncDiagnostics {
 export const useFriendStore = defineStore('friend', () => {
   const friends = ref<any[]>([])
   const qqSyncDiagnostics = ref<QqSyncDiagnostics | null>(null)
+  const bridgeStats = ref<any>(null)
   const friendsError = ref('')
   const loading = ref(false)
   const dogInfoLoading = ref(false)
@@ -151,6 +152,7 @@ export const useFriendStore = defineStore('friend', () => {
         return
       const payload = res.data.data
       qqSyncDiagnostics.value = res.data.qqSyncDiagnostics ?? payload?.qqSyncDiagnostics ?? null
+      bridgeStats.value = res.data.bridgeStats ?? null
       if (res.data.ok && payload?.failed !== true) {
         const list = Array.isArray(payload) ? payload : payload?.friends
         if (Array.isArray(list))
@@ -512,6 +514,7 @@ export const useFriendStore = defineStore('friend', () => {
   return {
     friends,
     qqSyncDiagnostics,
+    bridgeStats,
     friendsError,
     loading,
     dogInfoLoading,

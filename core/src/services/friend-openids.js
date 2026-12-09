@@ -70,6 +70,10 @@ function harvestFromFriends(friends) {
   return rememberOpenIds(Array.isArray(friends) ? friends : []);
 }
 
+function getEntries() {
+  return [...load().entries()].map(([openId, name]) => ({ openId, name }));
+}
+
 function getOpenIds() {
   return [...load().keys()];
 }
@@ -82,6 +86,7 @@ module.exports = {
   STORE_FILE,
   rememberOpenIds,
   harvestFromFriends,
+  getEntries,
   getOpenIds,
   getCount,
 };
