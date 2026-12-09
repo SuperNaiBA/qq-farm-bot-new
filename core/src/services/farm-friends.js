@@ -39,34 +39,36 @@ function mengkaSettings() {
 }
 
 /**
- * 从任意可能的回包形状里抽出 gid 列表。
- * 兼容：{ok,data:{friends:[{gid}]}} / {data:[{gid}]} / {friends:[...]} / {gids:[...]} / 纯数组。
+ * 从回包里抽出好友字段。文档（get_farm_friends）返回 data 为数组，每项：
+ *   { open_id, nickname, uin, avatar_url }  —— 注意：没有 gid！
+ * 兼容各种可能的包裹形状与 gid 变体。
  */
-function extractGids(payload) {
-    const out = new Set();
-    const pushList = (arr) => {
-        if (!Array.isArray(arr)) return;
-        for (const item of arr) {
-            const raw = (item && typeof item === 'object')
-                ? (item.gid ?? item.friend_gid ?? item.friendGid ?? item.id)
-                : item;
-            const gid = Number.parseInt(raw, 10);
-            if (Number.isFinite(gid) && gid > 0) out.add(gid);
-        }
-    };
+function extractFriends(payload) {
+    let list = [];
     if (!payload || typeof payload !== 'object') return [];
     const d = payload.data !== undefined ? payload.data : payload;
-    if (Array.isArray(d)) {
-        pushList(d);
-    }
+    if (Array.isArray(d)) list = d;
     else if (d && typeof d === 'object') {
-        pushList(d.friends);
-        pushList(d.game_friends);
-        pushList(d.list);
-        pushList(d.gids);
-        if (Array.isArray(d.data)) pushList(d.data);
+        for (const key of ['friends', 'game_friends', 'list', 'data']) {
+            if (Array.isArray(d[key])) { list = d[key]; break; }
+        }
     }
-    return [...out];
+    const out = [];
+    for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const openId = String(item.open_id || item.openId || item.openid || '').trim().toUpperCase();
+        const uin = Number.parseInt(item.uin ?? item.user_id ?? item.qq, 10);
+        const gid = Number.parseInt(item.gid ?? item.friend_gid, 10);
+        const name = String(item.nickname || item.name || item.nick || '').trim();
+        if (!openId && !Number.isFinite(gid)) continue;
+        out.push({
+            openId: /^[0-9A-F]{8,64}$/.test(openId) ? openId : '',
+            uin: Number.isFinite(uin) && uin > 0 ? uin : 0,
+            gid: Number.isFinite(gid) && gid > 0 ? gid : 0,
+            name,
+        });
+    }
+    return out;
 }
 
 /**
@@ -107,18 +109,30 @@ async function fetchFarmFriendGids(account, options = {}) {
         if (!response.ok || !json || json.ok !== true) {
             throw new Error((json && (json.error || json.message)) || `HTTP ${response.status}`);
         }
-        const gids = extractGids(json);
-        if (!gids.length) return [];
+        const friends = extractFriends(json);
+        if (!friends.length) return [];
 
-        const store = require('../models/store');
-        const existing = (typeof store.getKnownFriendGids === 'function' ? store.getKnownFriendGids(accountId) : []) || [];
-        const merged = [...new Set([...existing.map(Number), ...gids])].filter(n => Number.isFinite(n) && n > 0);
-        store.setKnownFriendGids(accountId, merged);
-
-        log('好友', `启动前从萌卡预取 ${gids.length} 个农场好友GID（合并后共 ${merged.length} 个）`, {
-            module: 'friend', event: '萌卡预取好友GID', result: 'ok', accountId,
+        // 文档实测：返回只有 open_id/uin，没有 gid。农场拜访要 gid，所以：
+        //  1) 有 gid 的直接写 known_friend_gids；
+        //  2) 只有 open_id 的，攒进 friend-openids，等账号连上后由游戏端 SyncAll 换回 gid。
+        const directGids = friends.map(f => f.gid).filter(g => Number.isFinite(g) && g > 0);
+        const openIds = friends.filter(f => f.openId).map(f => ({ openId: f.openId, name: f.name }));
+        let gidCount = 0;
+        if (directGids.length) {
+            const store = require('../models/store');
+            const existing = (typeof store.getKnownFriendGids === 'function' ? store.getKnownFriendGids(accountId) : []) || [];
+            const merged = [...new Set([...existing.map(Number), ...directGids])].filter(n => Number.isFinite(n) && n > 0);
+            store.setKnownFriendGids(accountId, merged);
+            gidCount = directGids.length;
+        }
+        if (openIds.length) {
+            try { require('./friend-openids').rememberOpenIds(openIds); }
+            catch { /* 攒 open_id 失败不影响主流程 */ }
+        }
+        log('好友', `启动前从萌卡预取农场好友：${friends.length} 个（直接gid ${gidCount}，open_id ${openIds.length} 交由SyncAll补GID）`, {
+            module: 'friend', event: '萌卡预取好友', result: 'ok', accountId,
         });
-        return gids;
+        return friends;
     }
     catch (e) {
         failCooldownUntil.set(accountId, Date.now() + FAIL_COOLDOWN_MS);
@@ -131,6 +145,6 @@ async function fetchFarmFriendGids(account, options = {}) {
 
 module.exports = {
     fetchFarmFriendGids,
-    extractGids,
+    extractFriends,
     DEFAULT_TIMEOUT_MS,
 };
