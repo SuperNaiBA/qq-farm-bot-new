@@ -35,7 +35,9 @@ function isMengkaProvider() {
 
 function resolveSelfId(account) {
     const settings = mengkaSettings();
-    const raw = settings.selfId || account;
+    // 优先用账号自身的 QQ 号；只有账号没填时才回退到全局默认 selfId。
+    // （之前是 selfId 优先，导致所有号都取到全局那个号的码，全登成同一个账号互踢。）
+    const raw = account || settings.selfId;
     const num = Number(raw);
     if (!Number.isFinite(num) || num < 10000) throw new Error('萌卡取码缺少有效的 self_id（QQ 号）');
     return num;

@@ -152,7 +152,9 @@ function registerAdminMengkaRoutes({ app, store, provider }) {
                 const uin = String(b.self_id || '').trim();
                 if (!uin || existingUins.has(uin)) continue;
                 const name = String(b.nickname || '').trim() || `QQ-${uin}`;
-                store.addOrUpdateAccount({ name, platform: 'qq', uin, qq: uin });
+                // 归属到当前管理员，避免重启后因无主被清
+                const ownerName = String((req.currentUser && (req.currentUser.username || req.currentUser.name)) || '').trim();
+                store.addOrUpdateAccount({ name, platform: 'qq', uin, qq: uin, username: ownerName });
                 existingUins.add(uin);
                 added.push({ uin, name, online: b.online === true });
             }
