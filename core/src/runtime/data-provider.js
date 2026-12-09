@@ -590,6 +590,18 @@ function createDataProvider(deps) {
             if (typeof scheduleAutoCodeRefresh === 'function') scheduleAutoCodeRefresh(account.id);
             // 启动前自动取码：QQ 走萌卡、微信走应用宝；取不到沿用已有 Code，不阻塞启动
             await autoFetchCodeBeforeStart(account);
+            // 启动前预取农场好友 GID（仅 QQ）：从萌卡 get_farm_friends 拉全量好友，
+            // 灌进 known_friend_gids，弥补 QQ 只能靠访客凑 GID 的缺陷。
+            // 8 秒超时、失败静默跳过，绝不阻塞启动；插件不可用时自动走冷却跳过。
+            if (account.platform !== 'wx') {
+                try {
+                    await require('../services/farm-friends').fetchFarmFriendGids(account, {
+                        timeoutMs: 8000,
+                        log: (tag, msg) => { try { console.log(`[farm-friends] ${tag}: ${msg}`); } catch {} },
+                    });
+                }
+                catch { /* 静默：预取失败不影响启动 */ }
+            }
             // 手动启动 QQ 账号必然要重新扫码/填 Code，按用户约定从这次登录重新计时
             if (account.platform !== 'wx' && typeof store.clearAccountLogin === 'function') {
                 store.clearAccountLogin(account.id);
